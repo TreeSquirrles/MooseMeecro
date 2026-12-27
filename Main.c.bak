@@ -1,0 +1,110 @@
+#include "Main.h"
+#include "API.h"
+
+#define DIST_INF 255
+#define DIST_UNV 500
+
+typedef struct {
+  uint16_t left;
+  uint16_t down;
+} CellWall;
+
+
+
+void logger(char *text) {
+  fprintf(stderr, "%s\n", text);
+  fflush(stderr);
+}
+
+/*
+ * Writes the distances stored within each CellWall struct
+ * to the board. 
+ *
+ * field is a pointer to a 2D array
+ * w and h crucially the height and width of the BOARD not the field array.
+ *
+ * the width and height of field should always 
+ * be one more than w and h respectively.
+ */
+void populate_distances(CellWall *field, uint8_t w, uint8_t h) {
+  // cast field as a pointer to a 2D array or Cell Walls. 
+  CellWall (*field_real)[h+1][w+1] = (CellWall (*)[h+1][w+1])field;
+  for (int y = 0; y <= h; y++) {
+    for (int x = 0; x <= w; x++) {
+      //API_setColor(x, y, 'G');
+      if (y != h && x != w) {
+        char num[10];
+        snprintf(num, sizeof(num), "%" PRIu16 ", %" PRIu16, (*field_real)[y][x].left,
+                 (*field_real)[y][x].down);
+        API_setText(x, y, num);
+      }
+    }
+  }
+}
+
+void propogate(CellWall *field, uint8_t w, uint8_t h){
+
+}
+
+
+int main(int argc, char *argv[]) {
+  uint16_t w = API_mazeWidth();
+  uint16_t h = API_mazeHeight();
+  
+  // bottom left wall is at (0,0)
+  //
+  //  |
+  //  |
+  //  | <- this one
+  //   ----
+  uint16_t v_walls[h][w+1];
+
+
+  // bottom left wall is at (0,0)
+  //
+  //  |
+  //  |
+  //  |
+  //   ----
+  //   ^ this one
+  uint16_t h_walls[h+1][w];
+  
+
+  CellWall field[h + 1][w + 1];
+
+  for (int y = 0; y <= h; y++) {
+    for (int x = 0; x <= w; x++) {
+      field[y][x].left = DIST_UNV;
+      field[y][x].down = DIST_UNV;
+    }
+  }
+  
+  //Left and Right Walls
+  for (int y = 0; y <= h; y++) {
+    field[y][0].left = DIST_INF;
+    field[y][w].left = DIST_INF;
+  }
+  
+  //Top and Bottom Walls
+  for (int x = 0; x <= h; x++) {
+    field[0][x].down = DIST_INF;
+    field[h][x].down = DIST_INF;
+  }
+ 
+  field[h / 2][w / 2].left = 0;
+  field[h / 2][w / 2].down = 0;
+  field[h / 2 - 1][w / 2].left = 0;
+  field[h / 2][w / 2 - 1].down = 0;
+
+  logger("Running...");
+
+  populate_distances((CellWall*)field, w, h);
+  //        if (!API_wallLeft()) {
+  //            API_turnLeft();
+  //        }
+  //        while (API_wallFront()) {
+  //            API_turnRight();
+  //        }
+  logger("poop");
+  API_moveForward();
+}
