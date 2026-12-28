@@ -5,6 +5,17 @@
 #define OPEN 1
 #define UNVISITED 2
 
+#define DIST_INF 65535
+#define DIST_UNV 65534
+/* apparently this is better than
+ * 71 and 100 since the ratio between
+ * 70 and 99 is 0.707 repeating
+ * sqrt(2)/2 (the real diag distance) is roughly
+ * 0.7071...
+ */
+#define DIST_DIAG 70
+#define DIST_STRAIGHT 99
+
 // ┌────────────────────────────────────┐
 // │               DEBUG                │
 // └────────────────────────────────────┘
@@ -54,7 +65,43 @@ void wall_statuses(uint8_t w, uint8_t h, uint8_t v_walls[h][w + 1],
         snprintf(v_label, sizeof(v_label), "%" PRIu16, v_walls[y][x]);
       }
       char num[15];
-      snprintf(num, sizeof(num), "%s  ,%s", h_label, v_label);
+      snprintf(num, sizeof(num), "%-5s,%s", h_label, v_label);
+      API_setText(x, y, num);
+    }
+  }
+}
+
+void wall_distances(uint8_t w, uint8_t h, uint16_t v_dists[h][w + 1],
+                    uint16_t h_dists[h + 1][w]) {
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      // API_setColor(x, y, 'G');
+      char h_label[15];
+      uint8_t bad = 0;
+      if (h_dists[y][x] == DIST_UNV) {
+        bad = 1;
+        snprintf(h_label, sizeof(h_label), UNV_SYM);
+      } else if (h_dists[y][x] == DIST_INF) {
+        snprintf(h_label, sizeof(h_label), INF_SYM);
+      } else {
+        snprintf(h_label, sizeof(h_label), "%" PRIu16, h_dists[y][x]);
+      }
+
+      char v_label[15];
+      if (v_dists[y][x] == DIST_UNV) {
+        bad = 1;
+        snprintf(v_label, sizeof(v_label), UNV_SYM);
+      } else if (v_dists[y][x] == DIST_INF) {
+        snprintf(v_label, sizeof(v_label), INF_SYM);
+      } else {
+        snprintf(v_label, sizeof(v_label), "%" PRIu16, v_dists[y][x]);
+      }
+
+      if (bad) {
+        API_setColor(x, y, 'R');
+      }
+      char num[15];
+      snprintf(num, sizeof(num), "%-5s,%s", h_label, v_label);
       API_setText(x, y, num);
     }
   }
@@ -64,16 +111,12 @@ void wall_statuses(uint8_t w, uint8_t h, uint8_t v_walls[h][w + 1],
 // │                BFS                 │
 // └────────────────────────────────────┘
 
-/* apparently this is better than
- * 71 and 100 since the ratio between
- * 70 and 99 is 0.707 repeating
- * sqrt(2)/2 (the real diag distance) is roughly
- * 0.7071...
+/**
+ * TODO: implement a wrapping buffer instead of sliding elements forward.
+ * this way we avoid a queue overflow.
+ *
+ * TODO: refactor bfs methods to all use Queue struct.
  */
-#define DIST_INF 65535
-#define DIST_UNV 65534
-#define DIST_DIAG 70
-#define DIST_STRAIGHT 99
 
 typedef struct {
   // 0 for horizontal
@@ -83,6 +126,11 @@ typedef struct {
   uint8_t x;
   uint8_t y;
 } QueueBlock;
+
+typedef struct {
+  QueueBlock *queue;
+  uint16_t size;
+} Queue;
 
 /*
  * Removes the first element of queue, and shifts all subsequent elements up
@@ -136,6 +184,15 @@ uint8_t in_bounds(uint8_t x, uint8_t y, uint8_t w, uint8_t h) {
   return 0 <= x && x < w && 0 <= y && y < h;
 }
 
+/*
+ * Does some comparisons to see if the proposed new distance
+ * step_dist + curr_dist
+ * is a shorter path to the edge than the current one.
+ * if true, replace. else do nothing.
+ *
+ * returns 1 if replaced
+ * returns 0 if nothing happened.
+ */
 uint8_t calc_dist(uint8_t tx, uint8_t ty, uint8_t w, uint8_t h, uint16_t *arr,
                   uint16_t step_dist, uint16_t curr_dist) {
   if (!in_bounds(tx, ty, w, h)) {
@@ -153,9 +210,8 @@ uint8_t calc_dist(uint8_t tx, uint8_t ty, uint8_t w, uint8_t h, uint16_t *arr,
   return 1;
 }
 
-void propogate_from_goal(uint8_t w, uint8_t h, uint16_t v_walls[h][w + 1],
-                         uint16_t h_walls[h + 1][w]) {
-
+void bfs(uint8_t w, uint8_t h, uint16_t v_walls[h][w + 1],
+         uint16_t h_walls[h + 1][w], Queue q) {
   // I know the size can be smaller, but I have no idea
   // exactly how small. and don't want to do the math rn.
   uint16_t size = w * (h + 1) * 2;
@@ -166,23 +222,9 @@ void propogate_from_goal(uint8_t w, uint8_t h, uint16_t v_walls[h][w + 1],
     queue[i] = (QueueBlock){2, -1, -1};
   }
 
-  // clang-format off
- // queue_push(size, &queue, &(QueueBlock){0, w / 2,     h / 2 + 1});
- // queue_push(size, &queue, &(QueueBlock){0, w / 2 - 1, h / 2 + 1});
- // queue_push(size, &queue, &(QueueBlock){0, w / 2,     h / 2 - 1});
- // queue_push(size, &queue, &(QueueBlock){0, w / 2 - 1, h / 2 - 1});
-
- // queue_push(size, &queue, &(QueueBlock){1, w / 2 + 1, h / 2    });
- // queue_push(size, &queue, &(QueueBlock){1, w / 2 - 1, h / 2    });
- // queue_push(size, &queue, &(QueueBlock){1, w / 2 + 1, h / 2 - 1});
- // queue_push(size, &queue, &(QueueBlock){1, w / 2 - 1, h / 2 - 1});
-
-  queue_push(size, &queue, &(QueueBlock){0, w/2  , h/2});
-  queue_push(size, &queue, &(QueueBlock){0, w/2-1, h/2});
-
-  queue_push(size, &queue, &(QueueBlock){1, w/2  , h/2});
-  queue_push(size, &queue, &(QueueBlock){1, w/2  , h/2-1});
-  // clang-format on
+  for (int i = 0; i < q.size; i++) {
+    queue_push(size, &queue, &q.queue[i]);
+  }
 
   int8_t diag_shifts[][4][2] = {
       // or gay shifts?
@@ -192,7 +234,12 @@ void propogate_from_goal(uint8_t w, uint8_t h, uint16_t v_walls[h][w + 1],
           {0, -1},
           {1, -1},
       },
-      {{0, 0}, {-1, 0}, {0, 1}, {-1, 1}},
+      {
+          {0, 0},
+          {-1, 0},
+          {0, 1},
+          {-1, 1},
+      },
   };
 
   int8_t straight_shifts[][2][2] = {
@@ -238,6 +285,58 @@ void propogate_from_goal(uint8_t w, uint8_t h, uint16_t v_walls[h][w + 1],
   }
 }
 
+void propogate_from_goal(uint8_t w, uint8_t h, uint16_t v_dists[h][w + 1],
+                         uint16_t h_dists[h + 1][w]) {
+
+  // I know the size can be smaller, but I have no idea
+  // exactly how small. and don't want to do the math rn.
+  uint16_t size = w * (h + 1) * 2;
+  // assuming square field
+
+  h_dists[h / 2][w / 2 - 1] = 0;
+  h_dists[h / 2][w / 2] = 0;
+
+  v_dists[h / 2][w / 2] = 0;
+  v_dists[h / 2 - 1][w / 2] = 0;
+
+  QueueBlock queue[4] = {
+      (QueueBlock){0, w / 2, h / 2},
+      (QueueBlock){0, w / 2 - 1, h / 2},
+
+      (QueueBlock){1, w / 2, h / 2},
+      (QueueBlock){1, w / 2, h / 2 - 1},
+  };
+
+  bfs(w, h, v_dists, h_dists, (Queue){queue, 4});
+}
+
+void propogate_from_point(uint8_t x, uint8_t y, uint8_t w, uint8_t h,
+                          uint16_t v_dists[h][w + 1],
+                          uint16_t h_dists[h + 1][w], uint8_t v_walls[h][w + 1],
+                          uint8_t h_walls[h + 1][w]) {
+  uint8_t count = 0;
+  uint8_t shifts[] = {0, 1};
+  QueueBlock queue[4];
+
+  for (int i = 0; i < 2; i++) {
+    uint8_t h_wall = h_walls[y + shifts[i]][x];
+    uint8_t v_wall = v_walls[y][x + shifts[i]];
+
+    if (h_wall != WALL) {
+      queue[count] = (QueueBlock){0, x, y + shifts[i]};
+      h_dists[y + shifts[i]][x] = 0;
+      count++;
+    }
+    if (v_wall != WALL) {
+      queue[count] = (QueueBlock){1, x + shifts[i], y};
+      v_dists[y][x + shifts[i]] = 0;
+      count++;
+    }
+  }
+
+  bfs(w, h, v_dists, h_dists, (Queue){queue, count});
+}
+
 int main(int argc, char *argv[]) {
   uint8_t w = API_mazeWidth();
   uint8_t h = API_mazeHeight();
@@ -253,7 +352,7 @@ int main(int argc, char *argv[]) {
   uint8_t h_walls[h + 1][w];
 
   uint16_t v_dists[h][w + 1];
-  uint16_t h_dists[h][w + 1];
+  uint16_t h_dists[h + 1][w];
 
   for (int x = 0; x <= w; x++) {
     for (int y = 0; y <= h; y++) {
@@ -288,14 +387,11 @@ int main(int argc, char *argv[]) {
   v_walls[h / 2][w / 2] = OPEN;
   v_walls[h / 2 - 1][w / 2] = OPEN;
 
-  h_dists[h / 2][w / 2 - 1] = OPEN;
-  h_dists[h / 2][w / 2] = OPEN;
+  // propogate_from_goal(w, h, v_dists, h_dists);
 
-  v_dists[h / 2][w / 2] = OPEN;
-  v_dists[h / 2 - 1][w / 2] = OPEN;
-  
-  propogate_from_goal(w, h, v_dists, h_dists);
-  wall_statuses(w, h, v_walls, h_walls);
+  propogate_from_point(0, 0, w, h, v_dists, h_dists, v_walls, h_walls);
+  // wall_statuses(w, h, v_walls, h_walls);
+  wall_distances(w, h, v_dists, h_dists);
   logger("Running...");
 
   //        if (!API_wallLeft()) {
@@ -305,5 +401,10 @@ int main(int argc, char *argv[]) {
   //            API_turnRight();
   //        }
   logger("poop");
-  API_moveForward();
+  API_moveForwardHalf();
+
+  API_turnRight45();
+  while(1){
+    API_moveForwardHalf();
+  }
 }
