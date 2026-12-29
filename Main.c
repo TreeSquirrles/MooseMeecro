@@ -16,6 +16,7 @@
 #define DIST_DIAG 70
 #define DIST_STRAIGHT 99
 
+// generated from https://commentboxgenerator.lemonsite.uk/
 // ┌────────────────────────────────────┐
 // │               DEBUG                │
 // └────────────────────────────────────┘
@@ -106,6 +107,112 @@ void wall_distances(uint8_t w, uint8_t h, uint16_t v_dists[h][w + 1],
     }
   }
 }
+
+// ┌────────────────────────────────────┐
+// │              HELPERS               │
+// └────────────────────────────────────┘
+
+/*
+ * @brief Struct that contains the distances of each wall.
+ *
+ * params:
+ * - w  Width of Field
+ * - h  Height of Field
+ * - *v_dists  ptr to 2D array of vertical walls
+ * - *h_dists   ptr to 2D array of horizontal walls.
+ */
+typedef struct {
+  // so uhh DON'T INITIALIZE DISTANCEFIELDS WITH 0 WIDTH AND 0 HEIGHT
+  // YOU ARE BOZO IF YOU DO
+  uint8_t w;
+  uint8_t h;
+  uint16_t *v_dists;
+  uint16_t *h_dists;
+} DistanceField;
+
+/*
+ * @brief Struct that contains the status of each wall.
+ *
+ * params:
+ * - w  Width of Field
+ * - h  Height of Field
+ * - *v_walls  ptr to 2D array of vertical walls
+ * - *h_walls   ptr to 2D array of horizontal walls.
+ */
+typedef struct {
+  // so uhh DON'T INITIALIZE WITH 0 WIDTH AND 0 HEIGHT
+  // YOU ARE BOZO IF YOU DO
+  uint8_t w;
+  uint8_t h;
+  uint8_t *v_walls;
+  uint8_t *h_walls;
+} WallField;
+
+void reset_dist_field(DistanceField *F) {
+  uint8_t w = F->w;
+  uint8_t h = F->h;
+
+  uint16_t (*v_dists)[h][w + 1] = (uint16_t (*)[h][w + 1]) F->v_dists;
+  uint16_t (*h_dists)[h + 1][w] = (uint16_t (*)[h + 1][w]) F->h_dists;
+
+  for (int x = 0; x <= w; x++) {
+    for (int y = 0; y <= h; y++) {
+      if (y < h) {
+        (*v_dists)[y][x] = DIST_UNV;
+      }
+      if (x < w) {
+        (*h_dists)[y][x] = DIST_UNV;
+      }
+    }
+  }
+
+  for (int i = 0; i < w; i++) {
+    (*h_dists)[0][i] = DIST_INF;
+    (*h_dists)[h][i] = DIST_INF;
+
+    (*v_dists)[i][0] = DIST_INF;
+    (*v_dists)[i][w] = DIST_INF;
+  }
+}
+
+void reset_wall_field(WallField *F) {
+  uint8_t w = F->w;
+  uint8_t h = F->h;
+
+  uint8_t (*v_walls)[h][w + 1] = (uint8_t (*)[h][w + 1]) F->v_walls;
+  uint8_t (*h_walls)[h + 1][w] = (uint8_t (*)[h + 1][w]) F->h_walls;
+
+  for (int x = 0; x <= w; x++) {
+    for (int y = 0; y <= h; y++) {
+      if (y < h) {
+        (*v_walls)[y][x] = UNVISITED;
+      }
+      if (x < w) {
+        (*h_walls)[y][x] = UNVISITED;
+      }
+    }
+  }
+
+  for (int i = 0; i < w; i++) {
+    (*h_walls)[0][i] = WALL;
+    (*h_walls)[h][i] = WALL;
+
+    (*v_walls)[i][0] = WALL;
+    (*v_walls)[i][w] = WALL;
+  }
+
+  (*h_walls)[h / 2][w / 2 - 1] = OPEN;
+  (*h_walls)[h / 2][w / 2] = OPEN;
+
+  (*v_walls)[h / 2][w / 2] = OPEN;
+  (*v_walls)[h / 2 - 1][w / 2] = OPEN;
+}
+
+typedef struct{
+  uint8_t x;
+  uint8_t y;
+  uint16_t heading;
+}MousePos;
 
 // ┌────────────────────────────────────┐
 // │                BFS                 │
@@ -200,7 +307,9 @@ uint8_t calc_dist(uint8_t tx, uint8_t ty, uint8_t w, uint8_t h, uint16_t *arr,
   }
 
   uint16_t dist = step_dist + curr_dist;
-  uint16_t (*rra)[h][w] = (uint16_t (*)[h][w])arr;
+  uint16_t (*rra)[h][w] = (uint16_t (*)[h][w])
+      arr; // if you follow trace back, you'll notice how unsafe ts is hahaha
+           // so uhh DON'T INITIALIZE DISTANCEFIELDS WITH 0 WIDTH AND 0 HEIGHT
   if ((*rra)[ty][tx] == DIST_INF || (*rra)[ty][tx] <= dist) {
     return 0;
   }
@@ -210,12 +319,11 @@ uint8_t calc_dist(uint8_t tx, uint8_t ty, uint8_t w, uint8_t h, uint16_t *arr,
   return 1;
 }
 
-void bfs(uint8_t w, uint8_t h, uint16_t v_walls[h][w + 1],
-         uint16_t h_walls[h + 1][w], Queue q) {
+void bfs(DistanceField *F, Queue q) {
   // I know the size can be smaller, but I have no idea
   // exactly how small. and don't want to do the math rn.
-  uint16_t size = w * (h + 1) * 2;
   // assuming square field
+  uint16_t size = F->w * (F->h + 1) * 2;
   QueueBlock queue[size];
 
   for (int i = 0; i < size; i++) {
@@ -255,28 +363,28 @@ void bfs(uint8_t w, uint8_t h, uint16_t v_walls[h][w + 1],
 
   int8_t dwdh[][2] = {{0, 1}, {1, 0}};
 
-  uint16_t *wall_choser[] = {&h_walls[0][0], &v_walls[0][0]};
+  uint16_t *wall_choser[] = {(uint16_t *)F->h_dists, (uint16_t *)F->v_dists};
 
   while (queue[0].type != 2) {
-    QueueBlock q = queue[0];
+    QueueBlock qb = queue[0];
     uint8_t a = queue[0].type;
 
     for (int i = 0; i < 4; i++) {
-      uint8_t dx = q.x + diag_shifts[a][i][0];
-      uint8_t dy = q.y + diag_shifts[a][i][1];
-      uint8_t is_real =
-          calc_dist(dx, dy, w + dwdh[!a][0], h + dwdh[!a][1], wall_choser[!a],
-                    DIST_DIAG, wall_choser[a][q.y * (w + dwdh[a][0]) + q.x]);
+      uint8_t dx = qb.x + diag_shifts[a][i][0];
+      uint8_t dy = qb.y + diag_shifts[a][i][1];
+      uint8_t is_real = calc_dist(
+          dx, dy, F->w + dwdh[!a][0], F->h + dwdh[!a][1], wall_choser[!a],
+          DIST_DIAG, wall_choser[a][qb.y * (F->w + dwdh[a][0]) + qb.x]);
 
       if (is_real)
         queue_push(size, &queue, &(QueueBlock){!a, dx, dy});
     }
     for (int i = 0; i < 2; i++) {
-      uint8_t dx = q.x + straight_shifts[a][i][0];
-      uint8_t dy = q.y + straight_shifts[a][i][1];
-      uint8_t is_real = calc_dist(dx, dy, w + dwdh[a][0], h + dwdh[a][1],
-                                  wall_choser[a], DIST_STRAIGHT,
-                                  wall_choser[a][q.y * (w + dwdh[a][0]) + q.x]);
+      uint8_t dx = qb.x + straight_shifts[a][i][0];
+      uint8_t dy = qb.y + straight_shifts[a][i][1];
+      uint8_t is_real = calc_dist(
+          dx, dy, F->w + dwdh[a][0], F->h + dwdh[a][1], wall_choser[a],
+          DIST_STRAIGHT, wall_choser[a][qb.y * (F->w + dwdh[a][0]) + qb.x]);
       if (is_real)
         queue_push(size, &queue, &(QueueBlock){a, dx, dy});
     }
@@ -285,19 +393,20 @@ void bfs(uint8_t w, uint8_t h, uint16_t v_walls[h][w + 1],
   }
 }
 
-void propogate_from_goal(uint8_t w, uint8_t h, uint16_t v_dists[h][w + 1],
-                         uint16_t h_dists[h + 1][w]) {
+void propagate_from_goal(DistanceField *F) {
 
-  // I know the size can be smaller, but I have no idea
-  // exactly how small. and don't want to do the math rn.
-  uint16_t size = w * (h + 1) * 2;
-  // assuming square field
+  uint8_t w = F->w;
+  uint8_t h = F->h;
 
-  h_dists[h / 2][w / 2 - 1] = 0;
-  h_dists[h / 2][w / 2] = 0;
+  // hmm yes 100% safe do not question
+  uint16_t (*h_dis)[h + 1][w] = (uint16_t (*)[h + 1][w]) F->h_dists;
+  uint16_t (*v_dis)[h][w + 1] = (uint16_t (*)[h][w + 1]) F->v_dists;
 
-  v_dists[h / 2][w / 2] = 0;
-  v_dists[h / 2 - 1][w / 2] = 0;
+  (*h_dis)[h / 2][w / 2 - 1] = 0;
+  (*h_dis)[h / 2][w / 2] = 0;
+
+  (*v_dis)[h / 2][w / 2] = 0;
+  (*v_dis)[h / 2 - 1][w / 2] = 0;
 
   QueueBlock queue[4] = {
       (QueueBlock){0, w / 2, h / 2},
@@ -307,35 +416,51 @@ void propogate_from_goal(uint8_t w, uint8_t h, uint16_t v_dists[h][w + 1],
       (QueueBlock){1, w / 2, h / 2 - 1},
   };
 
-  bfs(w, h, v_dists, h_dists, (Queue){queue, 4});
+  bfs(F, (Queue){queue, 4});
 }
 
-void propogate_from_point(uint8_t x, uint8_t y, uint8_t w, uint8_t h,
-                          uint16_t v_dists[h][w + 1],
-                          uint16_t h_dists[h + 1][w], uint8_t v_walls[h][w + 1],
-                          uint8_t h_walls[h + 1][w]) {
+void propagate_from_point(uint8_t x, uint8_t y, DistanceField *Dist_F,
+                          WallField *Wall_F) {
   uint8_t count = 0;
-  uint8_t shifts[] = {0, 1};
   QueueBlock queue[4];
+  uint8_t w = Wall_F->w;
+  uint8_t h = Wall_F->h;
+  uint8_t (*h_walls)[h + 1][w] = (uint8_t (*)[h + 1][w]) Wall_F->h_walls;
+  uint8_t (*v_walls)[h][w + 1] = (uint8_t (*)[h + 1][w]) Wall_F->v_walls;
+  uint16_t (*h_dists)[h + 1][w] = (uint16_t (*)[h + 1][w]) Dist_F->h_dists;
+  uint16_t (*v_dists)[h][w + 1] = (uint16_t (*)[h + 1][w]) Dist_F->v_dists;
 
   for (int i = 0; i < 2; i++) {
-    uint8_t h_wall = h_walls[y + shifts[i]][x];
-    uint8_t v_wall = v_walls[y][x + shifts[i]];
+    uint8_t h_wall = (*h_walls)[y + i][x];
+    uint8_t v_wall = (*v_walls)[y][x + i];
 
     if (h_wall != WALL) {
-      queue[count] = (QueueBlock){0, x, y + shifts[i]};
-      h_dists[y + shifts[i]][x] = 0;
+      queue[count] = (QueueBlock){0, x, y + i};
+      (*h_dists)[y + i][x] = 0;
       count++;
     }
     if (v_wall != WALL) {
-      queue[count] = (QueueBlock){1, x + shifts[i], y};
-      v_dists[y][x + shifts[i]] = 0;
+      queue[count] = (QueueBlock){1, x + i, y};
+      (*v_dists)[y][x + i] = 0;
       count++;
     }
   }
 
-  bfs(w, h, v_dists, h_dists, (Queue){queue, count});
+  bfs(Dist_F, (Queue){queue, count});
 }
+
+// ┌────────────────────────────────────┐
+// │             FLOODFILL              │
+// └────────────────────────────────────┘
+
+
+void FloodFill(){
+
+}
+
+// ┌────────────────────────────────────┐
+// │                MAIN                │
+// └────────────────────────────────────┘
 
 int main(int argc, char *argv[]) {
   uint8_t w = API_mazeWidth();
@@ -354,42 +479,16 @@ int main(int argc, char *argv[]) {
   uint16_t v_dists[h][w + 1];
   uint16_t h_dists[h + 1][w];
 
-  for (int x = 0; x <= w; x++) {
-    for (int y = 0; y <= h; y++) {
-      if (y < h) {
-        v_walls[y][x] = UNVISITED;
-        v_dists[y][x] = DIST_UNV;
-      }
-      if (x < w) {
-        h_walls[y][x] = UNVISITED;
-        h_dists[y][x] = DIST_UNV;
-      }
-    }
-  }
+  DistanceField dist_field =
+      (DistanceField){w, h, &v_dists[0][0], &h_dists[0][0]};
+  WallField wall_field = (WallField){w, h, &v_walls[0][0], &h_walls[0][0]};
 
-  for (int i = 0; i < w; i++) {
-    h_walls[0][i] = WALL;
-    h_walls[h][i] = WALL;
+  reset_dist_field(&dist_field);
+  reset_wall_field(&wall_field);
 
-    v_walls[i][0] = WALL;
-    v_walls[i][w] = WALL;
+  propagate_from_goal(&dist_field);
 
-    h_dists[0][i] = DIST_INF;
-    h_dists[h][i] = DIST_INF;
-
-    v_dists[i][0] = DIST_INF;
-    v_dists[i][w] = DIST_INF;
-  }
-
-  h_walls[h / 2][w / 2 - 1] = OPEN;
-  h_walls[h / 2][w / 2] = OPEN;
-
-  v_walls[h / 2][w / 2] = OPEN;
-  v_walls[h / 2 - 1][w / 2] = OPEN;
-
-  // propogate_from_goal(w, h, v_dists, h_dists);
-
-  propogate_from_point(0, 0, w, h, v_dists, h_dists, v_walls, h_walls);
+  //propagate_from_point(0, 0, &dist_field, &wall_field);
   // wall_statuses(w, h, v_walls, h_walls);
   wall_distances(w, h, v_dists, h_dists);
   logger("Running...");
@@ -404,7 +503,7 @@ int main(int argc, char *argv[]) {
   API_moveForwardHalf();
 
   API_turnRight45();
-  while(1){
+  while (1) {
     API_moveForwardHalf();
   }
 }
