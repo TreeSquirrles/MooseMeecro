@@ -108,70 +108,51 @@ void wall_distances(uint8_t w, uint8_t h, uint16_t v_dists[h][w + 1],
   }
 }
 
+void draw_boundary_walls(uint8_t w, uint8_t h) {
+  for (int i = 0; i < w; i++) {
+    API_setWall(i, 0, 's');
+    API_setWall(i, 15, 'n');
+  }
+  for (int i = 0; i < h; i++) {
+    API_setWall(0, i, 'w');
+    API_setWall(15, i, 'e');
+  }
+}
+
 // ┌────────────────────────────────────┐
 // │              HELPERS               │
 // └────────────────────────────────────┘
 
-/*
- * @brief Struct that contains the distances of each wall.
- *
- * params:
- * - w  Width of Field
- * - h  Height of Field
- * - *v_dists  ptr to 2D array of vertical walls
- * - *h_dists   ptr to 2D array of horizontal walls.
- */
-typedef struct {
-  // so uhh DON'T INITIALIZE DISTANCEFIELDS WITH 0 WIDTH AND 0 HEIGHT
-  // YOU ARE BOZO IF YOU DO
-  uint8_t w;
-  uint8_t h;
-  uint16_t *v_dists;
-  uint16_t *h_dists;
-} DistanceField;
-
-/*
- * @brief Struct that contains the status of each wall.
- *
- * params:
- * - w  Width of Field
- * - h  Height of Field
- * - *v_walls  ptr to 2D array of vertical walls
- * - *h_walls   ptr to 2D array of horizontal walls.
- */
-typedef struct {
-  // so uhh DON'T INITIALIZE WITH 0 WIDTH AND 0 HEIGHT
-  // YOU ARE BOZO IF YOU DO
-  uint8_t w;
-  uint8_t h;
-  uint8_t *v_walls;
-  uint8_t *h_walls;
-} WallField;
-
-void reset_dist_field(DistanceField *F) {
+void reset_dist_field(DistanceField *F, WallField *WF) {
   uint8_t w = F->w;
   uint8_t h = F->h;
 
   uint16_t (*v_dists)[h][w + 1] = (uint16_t (*)[h][w + 1]) F->v_dists;
   uint16_t (*h_dists)[h + 1][w] = (uint16_t (*)[h + 1][w]) F->h_dists;
+  uint8_t (*v_walls)[h][w + 1] = (uint8_t (*)[h][w + 1]) WF->v_walls;
+  uint8_t (*h_walls)[h + 1][w] = (uint8_t (*)[h + 1][w]) WF->h_walls;
 
-  for (int x = 0; x <= w; x++) {
-    for (int y = 0; y <= h; y++) {
-      if (y < h) {
-        (*v_dists)[y][x] = DIST_UNV;
+  for(int x = 0; x <=w+1; x++){
+    for(int y = 0; y <= h+1; y++){
+      if (x < w){
+        uint8_t wall_status = (*h_walls)[y][x];
+        if (wall_status != WALL){
+          (*h_dists)[y][x] = DIST_UNV;
+        }
+        else{
+          (*h_dists)[y][x] = DIST_INF;
+        }
       }
-      if (x < w) {
-        (*h_dists)[y][x] = DIST_UNV;
+      if (y < h){
+        uint8_t wall_status = (*v_walls)[y][x];
+        if (wall_status != WALL){
+          (*v_dists)[y][x] = DIST_UNV;
+        }
+        else{
+          (*v_dists)[y][x] = DIST_INF;
+        }
       }
     }
-  }
-
-  for (int i = 0; i < w; i++) {
-    (*h_dists)[0][i] = DIST_INF;
-    (*h_dists)[h][i] = DIST_INF;
-
-    (*v_dists)[i][0] = DIST_INF;
-    (*v_dists)[i][w] = DIST_INF;
   }
 }
 
@@ -208,11 +189,169 @@ void reset_wall_field(WallField *F) {
   (*v_walls)[h / 2 - 1][w / 2] = OPEN;
 }
 
-typedef struct{
+typedef enum {
+  N = 0,
+  NE = 1,
+  E = 2,
+  SE = 3,
+  S = 4,
+  SW = 5,
+  W = 6,
+  NW = 7,
+} Headings;
+
+typedef struct {
   uint8_t x;
   uint8_t y;
-  uint16_t heading;
-}MousePos;
+  Headings heading;
+} MousePos;
+
+typedef struct {
+  // 0 for horizontal
+  // 1 for vertical
+  uint8_t type;
+  uint8_t x;
+  uint8_t y;
+  uint8_t *wall;
+} WallEdge;
+
+typedef struct {
+  // 0 for horizontal
+  // 1 for vertical
+  uint8_t type;
+  uint8_t x;
+  uint8_t y;
+  uint16_t *dist;
+} DistEdge;
+
+DistEdge get_dist_in_dir(MousePos *pos, DistanceField *F, Headings d) {
+  d >>= 1;
+  uint8_t w = F->w;
+  uint8_t h = F->h;
+  uint8_t x = pos->x;
+  uint8_t y = pos->y;
+  uint16_t (*h_dists)[h + 1][w] = (uint16_t (*)[h + 1][w]) F->h_dists;
+  uint16_t (*v_dists)[h][w + 1] = (uint16_t (*)[h][w + 1]) F->v_dists;
+
+  // north 0, then +1 +0 on H
+  // east 1, then +0 +1 on V
+  // south 2, then +0 +0 on H
+  // west3, then +0 +0 on V
+
+  return d & 1 ? (DistEdge){1, x + (d == 1), y, &(*v_dists)[y][x + (d == 1)]}
+               : (DistEdge){0, x, y + (d == 0), &(*h_dists)[y + (d == 0)][x]};
+}
+
+WallEdge get_wall_in_dir(MousePos *pos, WallField *F, Headings d) {
+  d >>= 1;
+  uint8_t w = F->w;
+  uint8_t h = F->h;
+  uint8_t x = pos->x;
+  uint8_t y = pos->y;
+  uint8_t (*h_walls)[h + 1][w] = (uint8_t (*)[h + 1][w]) F->h_walls;
+  uint8_t (*v_walls)[h][w + 1] = (uint8_t (*)[h][w + 1]) F->v_walls;
+
+  // north 0, then +1 +0 on H
+  // east 1, then +0 +1 on V
+  // south 2, then +0 +0 on H
+  // west3, then +0 +0 on V
+
+  return d & 1 ? (WallEdge){1, x + (d == 1), y, &(*v_walls)[y][x + (d == 1)]}
+               : (WallEdge){0, x, y + (d == 0), &(*h_walls)[y + (d == 0)][x]};
+}
+
+uint8_t read_wall_in_dir(MousePos *pos, Headings d) {
+  Headings e = (d - pos->heading) & 7;
+
+  switch (e) {
+  case N:
+    return API_wallFront();
+  case E:
+    return API_wallRight();
+  case S:
+    return API_wallBack(); // why are you doing this?
+  case W:
+    return API_wallLeft();
+  default:
+    return 255; // something went wrong
+  }
+}
+
+/*
+ * Used during "mapping" phase.
+ * mimics the real bot's IR sensor.
+ * Will return if there is a wall in front of it in the cell that it is in.
+ *
+ * returns a bool.
+ */
+uint8_t read_forward_wall(MousePos *pos) {
+  Headings h = pos->heading;
+  if (h % 2 == 1) {
+    return 0;
+  }
+  return read_wall_in_dir(pos, h);
+}
+
+/*
+ * Used during "mapping" phase.
+ * mimics the real bot's IR sensor.
+ * Will return a 2 bit number, first bit is left wall, second bit is right wall.
+ */
+uint8_t read_side_wall(MousePos *pos) {
+  Headings h = pos->heading;
+  if (h % 2 == 1) {
+    return 0b00; // inconclusive reading for now.
+  }
+
+  Headings opposites[4][2] = {
+      {W, E},
+      {N, S},
+      {E, W},
+      {S, N},
+  };
+
+  uint8_t ret = 0;
+  for (int i = 0; i < 2; i++) {
+    ret |= (read_wall_in_dir(pos, opposites[h >> 1][i]) << i);
+  }
+  return ret;
+}
+
+uint8_t move_dir(MousePos *pos, Headings d) {
+  Headings dir = (d - pos->heading) & 7;
+
+  switch (dir) {
+  case N:
+    break;
+  case NE:
+    API_turnRight45();
+    break;
+  case E:
+    API_turnRight();
+    break;
+  case SE:
+    API_turnRight();
+    API_turnRight45();
+    break;
+  case S:
+    API_turnRight();
+    API_turnRight();
+    break;
+  case SW:
+    API_turnLeft();
+    API_turnLeft45();
+    break;
+  case W:
+    API_turnLeft();
+    break;
+  case NW:
+    API_turnLeft45();
+    break;
+  }
+
+  API_moveForward();
+  return (uint8_t)dir;
+}
 
 // ┌────────────────────────────────────┐
 // │                BFS                 │
@@ -223,6 +362,8 @@ typedef struct{
  * this way we avoid a queue overflow.
  *
  * TODO: refactor bfs methods to all use Queue struct.
+ *
+ * TOOOODO: add weighted BFS
  */
 
 typedef struct {
@@ -453,9 +594,93 @@ void propagate_from_point(uint8_t x, uint8_t y, DistanceField *Dist_F,
 // │             FLOODFILL              │
 // └────────────────────────────────────┘
 
+void run_map_mode(MousePos *start_pos, WallField *WF, DistanceField *DF) {
 
-void FloodFill(){
+  // Flood Maze. Go the shortest route.
+  // rinse and repeat until at goal x, y.
+  MousePos pos = (MousePos){start_pos->x, start_pos->y, start_pos->heading};
+  uint8_t goal_x = WF->w / 2;
+  uint8_t goal_y = WF->h / 2;
+  uint8_t (*h_walls)[WF->w] = (uint8_t (*)[WF->w])WF->h_walls;
+  uint8_t (*v_walls)[WF->w + 1] = (uint8_t (*)[WF->w + 1]) WF->v_walls;
+  uint16_t (*h_dists)[WF->h+1][WF->w] = (uint16_t (*)[WF->h+1][WF->w])DF->h_dists;
+  uint16_t (*v_dists)[WF->h][WF->w + 1] = (uint16_t (*)[WF->h][WF->w + 1]) DF->v_dists;
 
+  char API_dirMap[4] = {'n', 'e', 's', 'w'}; // REMOVE IF FOR REAL
+  uint8_t ok = 0;
+
+  while (1) {
+    // 1. Map surrounding walls
+    // if wall in front and hasn't been marked yet.
+    if (read_forward_wall(&pos) &&
+        *get_wall_in_dir(&pos, WF, pos.heading).wall == UNVISITED) {
+      // mark that wall.
+      WallEdge edge = get_wall_in_dir(&pos, WF, pos.heading);
+      *edge.wall = WALL;
+      logger("forward wall detected!");
+      API_setWall(pos.x, pos.y, API_dirMap[pos.heading / 2]); // API
+    }
+
+    uint8_t lateral_walls = read_side_wall(&pos);
+    if (lateral_walls) {
+      WallEdge right_wall = get_wall_in_dir(&pos, WF, (pos.heading + 2) & 7);
+      if (lateral_walls >> 1 && *right_wall.wall == UNVISITED) {
+        *right_wall.wall = WALL;
+        logger("right wall detected!");
+        API_setWall(pos.x, pos.y, API_dirMap[((pos.heading + 2) & 7) / 2]);
+      }
+      WallEdge left_wall = get_wall_in_dir(&pos, WF, (pos.heading + 6) & 7);
+      if (lateral_walls & 1 && *left_wall.wall == UNVISITED) {
+        *left_wall.wall = WALL;
+        logger("left wall detected!");
+        API_setWall(pos.x, pos.y, API_dirMap[((pos.heading + 6) & 7) / 2]);
+      }
+    }
+
+    // 2. Flood Maze
+    reset_dist_field(DF, WF);
+    
+    if( ok == 0){
+      propagate_from_goal(DF);
+    }
+    else{
+      propagate_from_point(0, 0, DF, WF);
+    }
+    wall_distances(DF->w, DF->h, (uint16_t (*)[WF->w])v_dists, (uint16_t (*)[WF->w])h_dists); // debug
+
+    // 3. Find the direction that minimizes distance cost
+
+    Headings lowest_dir = N;
+    uint16_t dist = DIST_INF;
+    for (uint8_t i = 0; i < 4; i++) {
+      uint16_t measured = *get_dist_in_dir(&pos, DF, (i * 2) & 7).dist;
+      if (dist > measured && measured != DIST_INF) {
+        dist = measured;
+        lowest_dir = (i << 1) & 7;
+      }
+    }
+
+    // 4. Go to there.
+    uint8_t moves[][2] = {
+        {0, 1},
+        {1, 0},
+        {0, -1},
+        {-1, 0},
+    };
+
+    move_dir(&pos, lowest_dir); // API
+
+    pos.x += moves[lowest_dir>>1][0];
+    pos.y += moves[lowest_dir>>1][1];
+    pos.heading = lowest_dir;
+
+    if((*v_dists)[pos.y][pos.x] == 0 && !ok){
+      ok = 1;
+    }
+    if(pos.x == 0 && pos.y == 0 && ok){
+      break;
+    }
+  }
 }
 
 // ┌────────────────────────────────────┐
@@ -483,27 +708,17 @@ int main(int argc, char *argv[]) {
       (DistanceField){w, h, &v_dists[0][0], &h_dists[0][0]};
   WallField wall_field = (WallField){w, h, &v_walls[0][0], &h_walls[0][0]};
 
-  reset_dist_field(&dist_field);
+  reset_dist_field(&dist_field, &wall_field);
   reset_wall_field(&wall_field);
 
   propagate_from_goal(&dist_field);
 
-  //propagate_from_point(0, 0, &dist_field, &wall_field);
-  // wall_statuses(w, h, v_walls, h_walls);
-  wall_distances(w, h, v_dists, h_dists);
+  MousePos start = (MousePos){0, 0, N};
+
+  draw_boundary_walls(w, h);
+
+  // propagate_from_point(0, 0, &dist_field, &wall_field);
+  //  wall_statuses(w, h, v_walls, h_walls);
   logger("Running...");
-
-  //        if (!API_wallLeft()) {
-  //            API_turnLeft();
-  //        }
-  //        while (API_wallFront()) {
-  //            API_turnRight();
-  //        }
-  logger("poop");
-  API_moveForwardHalf();
-
-  API_turnRight45();
-  while (1) {
-    API_moveForwardHalf();
-  }
+  run_map_mode(&start, &wall_field, &dist_field);
 }
