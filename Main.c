@@ -7,6 +7,7 @@
 
 #define DIST_INF 65535
 #define DIST_UNV 65534
+#define DIST_UNB 65533
 /* apparently this is better than
  * 71 and 100 since the ratio between
  * 70 and 99 is 0.707 repeating
@@ -15,6 +16,9 @@
  */
 #define DIST_DIAG 70
 #define DIST_STRAIGHT 99
+
+#define MODE_OPTIMIST 0
+#define MODE_PESSIMIST 1
 
 // generated from https://commentboxgenerator.lemonsite.uk/
 // ┌────────────────────────────────────┐
@@ -123,6 +127,7 @@ void draw_boundary_walls(uint8_t w, uint8_t h) {
 // │              HELPERS               │
 // └────────────────────────────────────┘
 
+// Resets the dist_field, then sets the walls marked in WF as DIST_INF
 void reset_dist_field(DistanceField *F, WallField *WF) {
   uint8_t w = F->w;
   uint8_t h = F->h;
@@ -132,24 +137,34 @@ void reset_dist_field(DistanceField *F, WallField *WF) {
   uint8_t (*v_walls)[h][w + 1] = (uint8_t (*)[h][w + 1]) WF->v_walls;
   uint8_t (*h_walls)[h + 1][w] = (uint8_t (*)[h + 1][w]) WF->h_walls;
 
-  for(int x = 0; x <=w+1; x++){
-    for(int y = 0; y <= h+1; y++){
-      if (x < w){
+  for (int x = 0; x <= w; x++) {
+    for (int y = 0; y <= h; y++) {
+      if (x < w) {
         uint8_t wall_status = (*h_walls)[y][x];
-        if (wall_status != WALL){
-          (*h_dists)[y][x] = DIST_UNV;
-        }
-        else{
+        switch (wall_status) {
+        case WALL:
           (*h_dists)[y][x] = DIST_INF;
+          break;
+        case OPEN:
+          (*h_dists)[y][x] = DIST_UNB;
+          break;
+        default:
+          (*h_dists)[y][x] = DIST_UNV;
+          break;
         }
       }
-      if (y < h){
+      if (y < h) {
         uint8_t wall_status = (*v_walls)[y][x];
-        if (wall_status != WALL){
-          (*v_dists)[y][x] = DIST_UNV;
-        }
-        else{
+        switch (wall_status) {
+        case WALL:
           (*v_dists)[y][x] = DIST_INF;
+          break;
+        case OPEN:
+          (*v_dists)[y][x] = DIST_UNB;
+          break;
+        default:
+          (*v_dists)[y][x] = DIST_UNV;
+          break;
         }
       }
     }
@@ -286,7 +301,7 @@ uint8_t read_wall_in_dir(MousePos *pos, Headings d) {
  */
 uint8_t read_forward_wall(MousePos *pos) {
   Headings h = pos->heading;
-  if (h % 2 == 1) {
+  if (h & 1) {
     return 0;
   }
   return read_wall_in_dir(pos, h);
@@ -299,7 +314,7 @@ uint8_t read_forward_wall(MousePos *pos) {
  */
 uint8_t read_side_wall(MousePos *pos) {
   Headings h = pos->heading;
-  if (h % 2 == 1) {
+  if (h & 1) {
     return 0b00; // inconclusive reading for now.
   }
 
@@ -317,6 +332,10 @@ uint8_t read_side_wall(MousePos *pos) {
   return ret;
 }
 
+/*
+ * THIS IS VERY FAKE
+ * WILL HAVE TO CHANGE WHEN WE GET THE REAL ROBOT
+ */
 uint8_t move_dir(MousePos *pos, Headings d) {
   Headings dir = (d - pos->heading) & 7;
 
@@ -442,7 +461,8 @@ uint8_t in_bounds(uint8_t x, uint8_t y, uint8_t w, uint8_t h) {
  * returns 0 if nothing happened.
  */
 uint8_t calc_dist(uint8_t tx, uint8_t ty, uint8_t w, uint8_t h, uint16_t *arr,
-                  uint16_t step_dist, uint16_t curr_dist) {
+                  uint16_t step_dist, uint16_t curr_dist,
+                  uint8_t is_pessimist) {
   if (!in_bounds(tx, ty, w, h)) {
     return 0;
   }
@@ -455,12 +475,17 @@ uint8_t calc_dist(uint8_t tx, uint8_t ty, uint8_t w, uint8_t h, uint16_t *arr,
     return 0;
   }
 
+  if (is_pessimist && (*rra)[ty][tx] == DIST_UNV) {
+    (*rra)[ty][tx] = DIST_INF;
+    return 0;
+  }
+
   (*rra)[ty][tx] = dist;
 
   return 1;
 }
 
-void bfs(DistanceField *F, Queue q) {
+void bfs(DistanceField *F, Queue q, uint8_t is_pessimist) {
   // I know the size can be smaller, but I have no idea
   // exactly how small. and don't want to do the math rn.
   // assuming square field
@@ -476,6 +501,7 @@ void bfs(DistanceField *F, Queue q) {
   }
 
   int8_t diag_shifts[][4][2] = {
+      // horizontal wall shifts, vertical wall shifts
       // or gay shifts?
       {
           {1, 0},
@@ -492,6 +518,7 @@ void bfs(DistanceField *F, Queue q) {
   };
 
   int8_t straight_shifts[][2][2] = {
+      // horizontal wall shifts, vertical wall shifts
       {
           {0, 1},
           {0, -1},
@@ -506,7 +533,7 @@ void bfs(DistanceField *F, Queue q) {
 
   uint16_t *wall_choser[] = {(uint16_t *)F->h_dists, (uint16_t *)F->v_dists};
 
-  while (queue[0].type != 2) {
+  while (queue[0].type != 2) { // main bfs
     QueueBlock qb = queue[0];
     uint8_t a = queue[0].type;
 
@@ -515,7 +542,8 @@ void bfs(DistanceField *F, Queue q) {
       uint8_t dy = qb.y + diag_shifts[a][i][1];
       uint8_t is_real = calc_dist(
           dx, dy, F->w + dwdh[!a][0], F->h + dwdh[!a][1], wall_choser[!a],
-          DIST_DIAG, wall_choser[a][qb.y * (F->w + dwdh[a][0]) + qb.x]);
+          DIST_DIAG, wall_choser[a][qb.y * (F->w + dwdh[a][0]) + qb.x],
+          is_pessimist);
 
       if (is_real)
         queue_push(size, &queue, &(QueueBlock){!a, dx, dy});
@@ -525,7 +553,8 @@ void bfs(DistanceField *F, Queue q) {
       uint8_t dy = qb.y + straight_shifts[a][i][1];
       uint8_t is_real = calc_dist(
           dx, dy, F->w + dwdh[a][0], F->h + dwdh[a][1], wall_choser[a],
-          DIST_STRAIGHT, wall_choser[a][qb.y * (F->w + dwdh[a][0]) + qb.x]);
+          DIST_STRAIGHT, wall_choser[a][qb.y * (F->w + dwdh[a][0]) + qb.x],
+          is_pessimist);
       if (is_real)
         queue_push(size, &queue, &(QueueBlock){a, dx, dy});
     }
@@ -534,7 +563,7 @@ void bfs(DistanceField *F, Queue q) {
   }
 }
 
-void propagate_from_goal(DistanceField *F) {
+void propagate_from_goal(DistanceField *F, uint8_t is_pessimist) {
 
   uint8_t w = F->w;
   uint8_t h = F->h;
@@ -557,19 +586,19 @@ void propagate_from_goal(DistanceField *F) {
       (QueueBlock){1, w / 2, h / 2 - 1},
   };
 
-  bfs(F, (Queue){queue, 4});
+  bfs(F, (Queue){queue, 4}, is_pessimist);
 }
 
 void propagate_from_point(uint8_t x, uint8_t y, DistanceField *Dist_F,
-                          WallField *Wall_F) {
+                          WallField *Wall_F, uint8_t is_pessimist) {
   uint8_t count = 0;
   QueueBlock queue[4];
   uint8_t w = Wall_F->w;
   uint8_t h = Wall_F->h;
   uint8_t (*h_walls)[h + 1][w] = (uint8_t (*)[h + 1][w]) Wall_F->h_walls;
-  uint8_t (*v_walls)[h][w + 1] = (uint8_t (*)[h + 1][w]) Wall_F->v_walls;
+  uint8_t (*v_walls)[h][w + 1] = (uint8_t (*)[h][w + 1]) Wall_F->v_walls;
   uint16_t (*h_dists)[h + 1][w] = (uint16_t (*)[h + 1][w]) Dist_F->h_dists;
-  uint16_t (*v_dists)[h][w + 1] = (uint16_t (*)[h + 1][w]) Dist_F->v_dists;
+  uint16_t (*v_dists)[h][w + 1] = (uint16_t (*)[h][w + 1]) Dist_F->v_dists;
 
   for (int i = 0; i < 2; i++) {
     uint8_t h_wall = (*h_walls)[y + i][x];
@@ -587,15 +616,21 @@ void propagate_from_point(uint8_t x, uint8_t y, DistanceField *Dist_F,
     }
   }
 
-  bfs(Dist_F, (Queue){queue, count});
+  bfs(Dist_F, (Queue){queue, count}, is_pessimist);
 }
 
-// ┌────────────────────────────────────┐
-// │             FLOODFILL              │
-// └────────────────────────────────────┘
+// ╔════════════════════════════════════╗
+// ║              Running               ║
+// ╚════════════════════════════════════╝
+
+/*
+ * Runs bfs in pessimist and optimist mode and compares the distances at pos.
+ *
+ * returns the first point in the optimist's route where the wall is UNVISITED
+ */
+DistEdge dist_diff_exists(MousePos *pos, WallField *WF, DistanceField *DF);
 
 void run_map_mode(MousePos *start_pos, WallField *WF, DistanceField *DF) {
-
   // Flood Maze. Go the shortest route.
   // rinse and repeat until at goal x, y.
   MousePos pos = (MousePos){start_pos->x, start_pos->y, start_pos->heading};
@@ -603,8 +638,10 @@ void run_map_mode(MousePos *start_pos, WallField *WF, DistanceField *DF) {
   uint8_t goal_y = WF->h / 2;
   uint8_t (*h_walls)[WF->w] = (uint8_t (*)[WF->w])WF->h_walls;
   uint8_t (*v_walls)[WF->w + 1] = (uint8_t (*)[WF->w + 1]) WF->v_walls;
-  uint16_t (*h_dists)[WF->h+1][WF->w] = (uint16_t (*)[WF->h+1][WF->w])DF->h_dists;
-  uint16_t (*v_dists)[WF->h][WF->w + 1] = (uint16_t (*)[WF->h][WF->w + 1]) DF->v_dists;
+  uint16_t (*h_dists)[WF->h + 1][WF->w] =
+      (uint16_t (*)[WF->h + 1][WF->w]) DF->h_dists;
+  uint16_t (*v_dists)[WF->h][WF->w + 1] =
+      (uint16_t (*)[WF->h][WF->w + 1]) DF->v_dists;
 
   char API_dirMap[4] = {'n', 'e', 's', 'w'}; // REMOVE IF FOR REAL
   uint8_t ok = 0;
@@ -612,41 +649,51 @@ void run_map_mode(MousePos *start_pos, WallField *WF, DistanceField *DF) {
   while (1) {
     // 1. Map surrounding walls
     // if wall in front and hasn't been marked yet.
-    if (read_forward_wall(&pos) &&
-        *get_wall_in_dir(&pos, WF, pos.heading).wall == UNVISITED) {
-      // mark that wall.
-      WallEdge edge = get_wall_in_dir(&pos, WF, pos.heading);
-      *edge.wall = WALL;
-      logger("forward wall detected!");
-      API_setWall(pos.x, pos.y, API_dirMap[pos.heading / 2]); // API
+    WallEdge edge = get_wall_in_dir(&pos, WF, pos.heading);
+    if (*edge.wall == UNVISITED) {
+      if (read_forward_wall(&pos)) {
+        // mark that wall.
+        *edge.wall = WALL;
+        logger("forward wall detected!");
+        API_setWall(pos.x, pos.y, API_dirMap[pos.heading / 2]); // API
+      } else {
+        *edge.wall = OPEN;
+      }
     }
 
     uint8_t lateral_walls = read_side_wall(&pos);
-    if (lateral_walls) {
-      WallEdge right_wall = get_wall_in_dir(&pos, WF, (pos.heading + 2) & 7);
-      if (lateral_walls >> 1 && *right_wall.wall == UNVISITED) {
+    WallEdge right_wall = get_wall_in_dir(&pos, WF, (pos.heading + 2) & 7);
+    WallEdge left_wall = get_wall_in_dir(&pos, WF, (pos.heading + 6) & 7);
+
+    if (*right_wall.wall == UNVISITED) {
+      if (lateral_walls >> 1) {
         *right_wall.wall = WALL;
         logger("right wall detected!");
         API_setWall(pos.x, pos.y, API_dirMap[((pos.heading + 2) & 7) / 2]);
+      } else {
+        *right_wall.wall = OPEN;
       }
-      WallEdge left_wall = get_wall_in_dir(&pos, WF, (pos.heading + 6) & 7);
-      if (lateral_walls & 1 && *left_wall.wall == UNVISITED) {
+    }
+    if (*left_wall.wall == UNVISITED) {
+      if (lateral_walls & 1) {
         *left_wall.wall = WALL;
         logger("left wall detected!");
         API_setWall(pos.x, pos.y, API_dirMap[((pos.heading + 6) & 7) / 2]);
+      } else {
+        *left_wall.wall = OPEN;
       }
     }
 
     // 2. Flood Maze
     reset_dist_field(DF, WF);
-    
-    if( ok == 0){
-      propagate_from_goal(DF);
+
+    if (ok == 0) {
+      propagate_from_goal(DF, MODE_OPTIMIST);
+    } else {
+      propagate_from_point(0, 0, DF, WF, MODE_OPTIMIST);
     }
-    else{
-      propagate_from_point(0, 0, DF, WF);
-    }
-    wall_distances(DF->w, DF->h, (uint16_t (*)[WF->w])v_dists, (uint16_t (*)[WF->w])h_dists); // debug
+    wall_distances(DF->w, DF->h, (uint16_t (*)[WF->w])v_dists,
+                   (uint16_t (*)[WF->w])h_dists); // debug
 
     // 3. Find the direction that minimizes distance cost
 
@@ -670,18 +717,20 @@ void run_map_mode(MousePos *start_pos, WallField *WF, DistanceField *DF) {
 
     move_dir(&pos, lowest_dir); // API
 
-    pos.x += moves[lowest_dir>>1][0];
-    pos.y += moves[lowest_dir>>1][1];
+    pos.x += moves[lowest_dir >> 1][0];
+    pos.y += moves[lowest_dir >> 1][1];
     pos.heading = lowest_dir;
 
-    if((*v_dists)[pos.y][pos.x] == 0 && !ok){
+    if ((*v_dists)[pos.y][pos.x] == 0 && !ok) {
       ok = 1;
     }
-    if(pos.x == 0 && pos.y == 0 && ok){
+    if (pos.x == 0 && pos.y == 0 && ok) {
       break;
     }
   }
 }
+
+void run_speedrun_mode(MousePos *pos, WallField *WF, DistanceField *DF) {}
 
 // ┌────────────────────────────────────┐
 // │                MAIN                │
@@ -711,7 +760,7 @@ int main(int argc, char *argv[]) {
   reset_dist_field(&dist_field, &wall_field);
   reset_wall_field(&wall_field);
 
-  propagate_from_goal(&dist_field);
+  propagate_from_goal(&dist_field, MODE_OPTIMIST);
 
   MousePos start = (MousePos){0, 0, N};
 
