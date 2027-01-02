@@ -81,8 +81,8 @@ void wall_distances(uint8_t w, uint8_t h, uint16_t v_dists[h][w + 1],
   for (int y = 0; y < h; y++) {
     for (int x = 0; x < w; x++) {
       // API_setColor(x, y, 'G');
-      char h_label[15];
       uint8_t bad = 0;
+      char h_label[15];
       if (h_dists[y][x] == DIST_UNV) {
         bad = 1;
         snprintf(h_label, sizeof(h_label), UNV_SYM);
@@ -115,11 +115,11 @@ void wall_distances(uint8_t w, uint8_t h, uint16_t v_dists[h][w + 1],
 void draw_boundary_walls(uint8_t w, uint8_t h) {
   for (int i = 0; i < w; i++) {
     API_setWall(i, 0, 's');
-    API_setWall(i, 15, 'n');
+    API_setWall(i, h - 1, 'n');
   }
   for (int i = 0; i < h; i++) {
     API_setWall(0, i, 'w');
-    API_setWall(15, i, 'e');
+    API_setWall(w - 1, i, 'e');
   }
 }
 
@@ -189,9 +189,11 @@ void reset_wall_field(WallField *F) {
     }
   }
 
-  for (int i = 0; i < w; i++) {
-    (*h_walls)[0][i] = WALL;
-    (*h_walls)[h][i] = WALL;
+  for (int i = 0; i <= w; i++) {
+    if (i < w) {
+      (*h_walls)[0][i] = WALL;
+      (*h_walls)[h][i] = WALL;
+    }
 
     (*v_walls)[i][0] = WALL;
     (*v_walls)[i][w] = WALL;
@@ -204,6 +206,10 @@ void reset_wall_field(WallField *F) {
   (*v_walls)[h / 2 - 1][w / 2] = OPEN;
 }
 
+/*
+ * Used to store the 8 directions a mouse can face. North will always face the
+ * positive Y direction.
+ */
 typedef enum {
   N = 0,
   NE = 1,
@@ -215,12 +221,22 @@ typedef enum {
   NW = 7,
 } Headings;
 
+/*
+ * A struct that bundles the essental positional information a Mouse can have.
+ *
+ * Can also be used to encode positional information in general.
+ * Crucially, the coordiantes are on aper-cell basis, not per edge.
+ */
 typedef struct {
   uint8_t x;
   uint8_t y;
   Headings heading;
 } MousePos;
 
+/*
+ * A struct that bundles the information of an edge within a `WallField`.
+ * 0 for horizontal wall, 1 for vertical wall.
+ */
 typedef struct {
   // 0 for horizontal
   // 1 for vertical
@@ -230,6 +246,10 @@ typedef struct {
   uint8_t *wall;
 } WallEdge;
 
+/*
+ * A struct that bundles the information of an edge within a `DistanceField`.
+ * 0 for horizontal wall, 1 for vertical wall.
+ */
 typedef struct {
   // 0 for horizontal
   // 1 for vertical
@@ -563,6 +583,9 @@ void bfs(DistanceField *F, Queue q, uint8_t is_pessimist) {
   }
 }
 
+/*
+ * Remember to reset DistanceField first
+ */
 void propagate_from_goal(DistanceField *F, uint8_t is_pessimist) {
 
   uint8_t w = F->w;
@@ -589,6 +612,9 @@ void propagate_from_goal(DistanceField *F, uint8_t is_pessimist) {
   bfs(F, (Queue){queue, 4}, is_pessimist);
 }
 
+/*
+ * Remember to reset DistanceField first
+ */
 void propagate_from_point(uint8_t x, uint8_t y, DistanceField *Dist_F,
                           WallField *Wall_F, uint8_t is_pessimist) {
   uint8_t count = 0;
@@ -625,10 +651,43 @@ void propagate_from_point(uint8_t x, uint8_t y, DistanceField *Dist_F,
 
 /*
  * Runs bfs in pessimist and optimist mode and compares the distances at pos.
+ * most likely pos will be at 0,0,N, but I can think of maybe one more use.
  *
  * returns the first point in the optimist's route where the wall is UNVISITED
+ *
+ * DistEdge.type = 2 if optimist mode and pessimist mode match in distance.
  */
-DistEdge dist_diff_exists(MousePos *pos, WallField *WF, DistanceField *DF);
+DistEdge dist_diff_exists(MousePos *pos, WallField *WF, DistanceField *DF) {
+  // run pessimist mode, note value at end.
+  reset_dist_field(DF, WF);
+  propagate_from_point(pos->x, pos->y, DF, WF, MODE_PESSIMIST);
+
+  uint8_t w = WF->w;
+  uint8_t h = WF->h;
+
+  uint16_t (*h_dists)[h + 1][w] = (uint16_t (*)[h + 1][w]) DF->h_dists;
+  uint16_t (*v_dists)[h][w + 1] = (uint16_t (*)[h][w + 1]) DF->v_dists;
+
+  uint16_t pessimist_score = (*v_dists)[h / 2][w / 2];
+
+  reset_dist_field(DF, WF);
+  propagate_from_point(pos->x, pos->y, DF, WF, MODE_OPTIMIST);
+
+  uint16_t optimist_score = (*v_dists)[h / 2][w / 2];
+
+  if (pessimist_score <= optimist_score) { // ok how does pessimist < optimist
+                                           // but gotta cover all cases amiright
+    return (DistEdge){2, 0, 0};
+  }
+
+  // walk the optimist's path (what a wonderful lesson)
+
+  DistEdge first = (DistEdge){2, 0, 0};
+
+  while (0) {
+  }
+  return first;
+}
 
 void run_map_mode(MousePos *start_pos, WallField *WF, DistanceField *DF) {
   // Flood Maze. Go the shortest route.
@@ -692,7 +751,7 @@ void run_map_mode(MousePos *start_pos, WallField *WF, DistanceField *DF) {
     } else {
       propagate_from_point(0, 0, DF, WF, MODE_OPTIMIST);
     }
-    wall_distances(DF->w, DF->h, (uint16_t (*)[WF->w])v_dists,
+    wall_distances(DF->w, DF->h, (uint16_t (*)[WF->w + 1]) v_dists,
                    (uint16_t (*)[WF->w])h_dists); // debug
 
     // 3. Find the direction that minimizes distance cost
@@ -757,8 +816,8 @@ int main(int argc, char *argv[]) {
       (DistanceField){w, h, &v_dists[0][0], &h_dists[0][0]};
   WallField wall_field = (WallField){w, h, &v_walls[0][0], &h_walls[0][0]};
 
-  reset_dist_field(&dist_field, &wall_field);
   reset_wall_field(&wall_field);
+  reset_dist_field(&dist_field, &wall_field);
 
   propagate_from_goal(&dist_field, MODE_OPTIMIST);
 
